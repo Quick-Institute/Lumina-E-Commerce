@@ -3,10 +3,13 @@ import User from "../models/User.js";
 import {publicUser, randomToken, sign} from "../utils/tokens.js";
 import {mail} from "../utils/mailer.js";
 
-export async function register(req, res) {
-    const {name, email, password, phone} = req.body;
+// Rejects objects and arrays, which MongoDB would otherwise treat as query operators
+const isText = (value) => typeof value === 'string' && value.length > 0;
 
-    if (!name || !email || !password || password.length < 8) {
+export async function register(req, res) {
+    const {name, email, password, phone} = req.body || {};
+
+    if (![name, email, password].every(isText) || password.length < 8) {
         return res.status(400).json({
             message: 'Valid name, email and password are required'
         });
@@ -139,10 +142,14 @@ you can safely ignore this email.`,
 }
 
 export async function registerSeller(req, res) {
-    const {name, email, password, phone, storeName, businessAddress, description} = req.body;
+    const {name, email, password, phone, storeName, businessAddress, description} = req.body || {};
 
-    if (!name || !email || !password || !storeName || !businessAddress) return res.status(400).json({
+    if (![name, email, password, storeName, businessAddress].every(isText)) return res.status(400).json({
         message: 'Personal and business details are required'
+    });
+
+    if (password.length < 8) return res.status(400).json({
+        message: 'Password must be at least 8 characters'
     });
 
     if (await User.findOne({email})) return res.status(409).json({
@@ -180,13 +187,19 @@ export async function registerSeller(req, res) {
 }
 
 export async function login(req, res) {
-    const U = await User.findOne({
-        email: req.body.email
-    });
+    const {email, password} = req.body || {};
+
+    if (!isText(email) || !isText(password)) {
+        return res.status(400).json({
+            message: 'Email and password are required'
+        });
+    }
+
+    const U = await User.findOne({email});
 
     if (
         !U ||
-        !(await bcrypt.compare(req.body.password, U.password))
+        !(await bcrypt.compare(password, U.password))
     ) {
         return res.status(401).json({
             message: 'Invalid email or password'
@@ -209,6 +222,12 @@ export async function login(req, res) {
 }
 
 export async function verify(req, res) {
+    if (!isText(req.query.token)) {
+        return res.status(400).json({
+            message: 'Invalid or expired verification token'
+        });
+    }
+
     const u = await User.findOne({
         verifyToken: req.query.token,
         verifyExpires: {
@@ -246,9 +265,15 @@ export async function resendVerification(req, res) {
 }
 
 export async function forgot(req, res) {
-    const u = await User.findOne({
-        email: req.body.email
-    });
+    const {email} = req.body || {};
+
+    if (!isText(email)) {
+        return res.status(400).json({
+            message: 'Email is required'
+        });
+    }
+
+    const u = await User.findOne({email});
 
     if (u) {
         u.resetToken = randomToken();
@@ -261,8 +286,22 @@ export async function forgot(req, res) {
 }
 
 export async function reset(req, res) {
+    const {token, password} = req.body || {};
+
+    if (!isText(token)) {
+        return res.status(400).json({
+            message: 'Invalid or expired reset token'
+        });
+    }
+
+    if (!isText(password) || password.length < 8) {
+        return res.status(400).json({
+            message: 'Password must be at least 8 characters'
+        });
+    }
+
     const u = await User.findOne({
-        resetToken: req.body.token,
+        resetToken: token,
         resetExpires: {
             $gt: Date.now()
         }
@@ -274,7 +313,7 @@ export async function reset(req, res) {
         });
     }
 
-    u.password = await bcrypt.hash(req.body.password, 12);
+    u.password = await bcrypt.hash(password, 12);
     u.resetToken = undefined;
     u.resetExpires = undefined;
     await u.save();

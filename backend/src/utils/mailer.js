@@ -1,5 +1,5 @@
 import nodemailer from 'nodemailer';
-import luminaEmail from '../EmailTemplates/luminaEmail.js';
+import luminaEmail from '../EmailTemplates/LuminaEmail.js';
 
 
 const transporter = nodemailer.createTransport({

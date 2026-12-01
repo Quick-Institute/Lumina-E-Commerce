@@ -29,6 +29,7 @@ export const user = async (req, res) => {
     })
 };
 export const updateUser = async (req, res) => {
+    if (req.user.role !== 'Administrator' && req.params.id !== req.user.sub) return res.status(403).json({message: 'Forbidden'});
     const allowed = {
         name: req.body.name,
         deliveryFee: req.body.deliveryFee !== undefined ? Number(req.body.deliveryFee) : undefined,
