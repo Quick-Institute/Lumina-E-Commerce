@@ -3,12 +3,13 @@ import Product from '../models/Product.js';
 import mongoose from 'mongoose';
 import User from '../models/User.js';
 import {mail} from '../utils/mailer.js';
+import {escapeHtml} from '../utils/escapeHtml.js';
 
 const validStatuses = ['Pending', 'Processing', 'Shipped', 'Delivered', 'Cancelled'];
 // Keep in step with the amounts shown by the frontend cart
 const DELIVERY_FEE = 450;
 const FREE_DELIVERY_THRESHOLD = 5000;
-const orderStatusEmail = (order, recipient) => mail(recipient.email, `Lumina order ${order.status}`, `Order status updated`, `<p>Hi <strong>${recipient.name}</strong>,</p><p>Order <strong>${order._id}</strong> is now <strong>${order.status}</strong>.</p><p>Payment method: ${order.paymentMethod}</p>`, `Hi ${recipient.name},\n\nOrder ${order._id} is now ${order.status}.\nPayment method: ${order.paymentMethod}.`).catch(console.error);
+const orderStatusEmail = (order, recipient) => mail(recipient.email, `Lumina order ${order.status}`, `Order status updated`, `<p>Hi <strong>${escapeHtml(recipient.name)}</strong>,</p><p>Order <strong>${order._id}</strong> is now <strong>${order.status}</strong>.</p><p>Payment method: ${order.paymentMethod}</p>`, `Hi ${recipient.name},\n\nOrder ${order._id} is now ${order.status}.\nPayment method: ${order.paymentMethod}.`).catch(console.error);
 
 export async function create(req, res) {
     const customer = await User.findById(req.user.sub).select('emailVerified');
@@ -94,15 +95,16 @@ export const one = async (req, res) => {
 };
 export const all = async (req, res) => res.json(await Order.find().sort({createdAt: -1}));
 export const status = async (req, res) => {
-    if (!validStatuses.includes(req.body.status)) return res.status(400).json({message: `Invalid status. Use: ${validStatuses.join(', ')}`});
+    const nextStatus = validStatuses.find(s => s === req.body?.status);
+    if (!nextStatus) return res.status(400).json({message: `Invalid status. Use: ${validStatuses.join(', ')}`});
     const filter = req.user.role === 'Seller' ? {
         _id: req.params.id,
         'items.sellerId': new mongoose.Types.ObjectId(req.user.sub)
     } : {_id: req.params.id};
     const previous = await Order.findOne(filter);
     if (!previous) return res.status(404).json({message: 'Order not found'});
-    const update = {status: req.body.status};
-    if (req.body.status === 'Delivered') update.paymentStatus = 'Paid';
+    const update = {status: nextStatus};
+    if (nextStatus === 'Delivered') update.paymentStatus = 'Paid';
     const order = await Order.findByIdAndUpdate(req.params.id, update, {new: true});
     const [customer, sellers] = await Promise.all([User.findById(order.customerId).select('name email'), User.find({_id: {$in: [...new Set(order.items.map(i => String(i.sellerId)))]}}).select('name email')]);
     if (customer) orderStatusEmail(order, customer, 'customer');

@@ -3,6 +3,7 @@ import Product from '../models/Product.js';
 import Order from '../models/Order.js';
 import Category from '../models/Category.js';
 import {mail} from '../utils/mailer.js';
+import {escapeHtml} from '../utils/escapeHtml.js';
 import mongoose from 'mongoose';
 
 const safe = u => {
@@ -13,7 +14,7 @@ const safe = u => {
     delete x.resetToken;
     return x
 };
-export const users = async (req, res) => res.json((await User.find(req.query.role ? {role: req.query.role} : {}).sort({createdAt: -1})).map(safe));
+export const users = async (req, res) => res.json((await User.find(req.query.role ? {role: {$eq: String(req.query.role)}} : {}).sort({createdAt: -1})).map(safe));
 export const user = async (req, res) => {
     const u = await User.findById(req.params.id);
     if (!u) return res.status(404).json({message: 'User not found'});
@@ -41,7 +42,11 @@ export const updateUser = async (req, res) => {
     };
     res.json(safe(await User.findByIdAndUpdate(req.params.id, {$set: allowed}, {new: true})))
 };
-export const userStatus = async (req, res) => res.json(safe(await User.findByIdAndUpdate(req.params.id, {status: req.body.status}, {new: true})));
+export const userStatus = async (req, res) => {
+    const status = ['Active', 'Inactive', 'Suspended'].find(s => s === req.body?.status);
+    if (!status) return res.status(400).json({message: 'Status must be Active, Inactive or Suspended'});
+    res.json(safe(await User.findByIdAndUpdate(req.params.id, {status}, {new: true})));
+};
 export const sellers = async (req, res) => res.json((await User.find({role: 'Seller'})).map(safe));
 export const seller = async (req, res) => {
     const s = await User.findOne({_id: req.params.id, role: 'Seller'});
@@ -61,8 +66,9 @@ export const seller = async (req, res) => {
     })
 };
 export const reviewSeller = async (req, res) => {
-    const {approvalStatus, rejectionReason} = req.body;
-    if (!['Approved', 'Rejected'].includes(approvalStatus)) return res.status(400).json({message: 'approvalStatus must be Approved or Rejected'});
+    const approvalStatus = ['Approved', 'Rejected'].find(s => s === req.body?.approvalStatus);
+    const rejectionReason = String(req.body?.rejectionReason || '');
+    if (!approvalStatus) return res.status(400).json({message: 'approvalStatus must be Approved or Rejected'});
     const seller = await User.findOneAndUpdate({_id: req.params.id, role: 'Seller'}, {
         approvalStatus,
         status: approvalStatus === 'Approved' ? 'Active' : 'Inactive',
@@ -71,12 +77,12 @@ export const reviewSeller = async (req, res) => {
     if (!seller) return res.status(404).json({message: 'Seller not found'});
     const decision = approvalStatus === 'Approved' ? 'approved' : 'rejected';
     const verifyUrl = `${process.env.CLIENT_URL}/verify-email?token=${seller.verifyToken}`;
-    const approvedHtml = approvalStatus === 'Approved' ? `<p>Your seller application has been <strong>Approved</strong>.</p><p>Please verify your email address to activate your account:</p><p style="margin:28px 0;text-align:center;"><a href="${verifyUrl}" class="email-button" style="display:inline-block;padding:13px 24px;background-color:#1F8482;border:1px solid #2a9997;border-radius:8px;color:#ffffff;font-size:14px;line-height:20px;font-weight:700;text-decoration:none;text-align:center;">Verify Your Email</a></p><p style="margin:0;font-size:12px;line-height:20px;color:#71717a;">If the button doesn't work, use the following link:</p><p style="margin:8px 0 0 0;word-break:break-all;font-size:12px;line-height:20px;color:#1F8482;">${verifyUrl}</p><p>After verification, you can sign in and manage your store.</p>` : `<p>Your seller application has been <strong>Rejected</strong>.</p><p>Reason: ${seller.rejectionReason}</p>`;
+    const approvedHtml = approvalStatus === 'Approved' ? `<p>Your seller application has been <strong>Approved</strong>.</p><p>Please verify your email address to activate your account:</p><p style="margin:28px 0;text-align:center;"><a href="${verifyUrl}" class="email-button" style="display:inline-block;padding:13px 24px;background-color:#1F8482;border:1px solid #2a9997;border-radius:8px;color:#ffffff;font-size:14px;line-height:20px;font-weight:700;text-decoration:none;text-align:center;">Verify Your Email</a></p><p style="margin:0;font-size:12px;line-height:20px;color:#71717a;">If the button doesn't work, use the following link:</p><p style="margin:8px 0 0 0;word-break:break-all;font-size:12px;line-height:20px;color:#1F8482;">${verifyUrl}</p><p>After verification, you can sign in and manage your store.</p>` : `<p>Your seller application has been <strong>Rejected</strong>.</p><p>Reason: ${escapeHtml(seller.rejectionReason)}</p>`;
     const approvedText = approvalStatus === 'Approved' ? `Your seller application has been Approved.\n\nVerify your email address: ${verifyUrl}\n\nAfter verification, you can sign in and manage your store.` : `Your seller application has been Rejected.\n\nReason: ${seller.rejectionReason}`;
-    mail(seller.email, `Lumina seller application ${decision}`, `Seller application ${decision}`, `<p>Hi <strong>${seller.name}</strong>,</p>${approvedHtml}`, `Hi ${seller.name},\n\n${approvedText}`).catch(console.error);
+    mail(seller.email, `Lumina seller application ${decision}`, `Seller application ${decision}`, `<p>Hi <strong>${escapeHtml(seller.name)}</strong>,</p>${approvedHtml}`, `Hi ${seller.name},\n\n${approvedText}`).catch(console.error);
     return res.json(safe(seller));
 };
-export const allProducts = async (req, res) => res.json(await Product.find(req.query.sellerId ? {sellerId: req.query.sellerId} : {}));
+export const allProducts = async (req, res) => res.json(await Product.find(req.query.sellerId ? {sellerId: {$eq: String(req.query.sellerId)}} : {}));
 export const updateInventory = async (req, res) => {
     const filter = req.user.role === 'Seller' ? {_id: req.params.id, sellerId: req.user.sub} : {_id: req.params.id};
     const p = await Product.findOneAndUpdate(filter, {stock: Number(req.body.quantity)}, {new: true});
@@ -176,7 +182,14 @@ export const stats = async (req, res) => {
     });
 };
 export const categories = async (req, res) => res.json(await Category.find());
-export const updateCategory = async (req, res) => res.json(await Category.findByIdAndUpdate(req.params.id, req.body, {new: true}));
+export const updateCategory = async (req, res) => {
+    const update = {};
+    for (const key of ['name', 'description', 'iconKey', 'status']) {
+        const value = req.body?.[key];
+        if (typeof value === 'string') update[key] = value;
+    }
+    res.json(await Category.findByIdAndUpdate(req.params.id, {$set: update}, {new: true, runValidators: true}));
+};
 export const deleteCategory = async (req, res) => {
     await Category.findByIdAndDelete(req.params.id);
     res.status(204).end()
