@@ -165,9 +165,11 @@ export const removeAddress = async (req, res) => {
     res.status(204).end()
 };
 export const changePassword = async (req, res) => {
+    const {currentPassword, newPassword} = req.body || {};
+    if (typeof currentPassword !== 'string' || typeof newPassword !== 'string' || newPassword.length < 8) return res.status(400).json({message: 'Current password and a new password of at least 8 characters are required'});
     const u = await User.findById(req.user.sub);
-    if (!await bcrypt.compare(req.body.currentPassword, u.password)) return res.status(400).json({message: 'Current password is incorrect'});
-    u.password = await bcrypt.hash(req.body.newPassword, 12);
+    if (!await bcrypt.compare(currentPassword, u.password)) return res.status(400).json({message: 'Current password is incorrect'});
+    u.password = await bcrypt.hash(newPassword, 12);
     await u.save();
     res.json({updated: true})
 };

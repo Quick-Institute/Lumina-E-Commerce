@@ -20,13 +20,17 @@ export async function products(req, res) {
         sellerId,
         status
     } = req.query;
-    const q = status ? {status} : (String(req.query.includeAll) === 'true' ? {} : {status: 'Active'});
-    if (category) q.category = category;
-    if (req.query.categories) q.category = {$in: Array.isArray(req.query.categories) ? req.query.categories : String(req.query.categories).split(',')};
-    if (sellerId && mongoose.Types.ObjectId.isValid(sellerId)) q.sellerId = sellerId;
+    const q = status ? {status: {$eq: String(status)}} : (String(req.query.includeAll) === 'true' ? {} : {status: 'Active'});
+    if (category) q.category = {$eq: String(category)};
+    if (req.query.categories) q.category = {$in: String(req.query.categories).split(',')};
+    if (sellerId && mongoose.Types.ObjectId.isValid(sellerId)) q.sellerId = {$eq: String(sellerId)};
     if (req.query.featured === 'true') q.featured = true;
     if (req.query.popular === 'true') q.popular = true;
-    if (search) q.$or = [{name: {$regex: search, $options: 'i'}}, {description: {$regex: search, $options: 'i'}}];
+    if (search) {
+        // Treat the search text literally, not as a regular expression
+        const term = String(search).slice(0, 100).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+        q.$or = [{name: {$regex: term, $options: 'i'}}, {description: {$regex: term, $options: 'i'}}];
+    }
     if (min || max) q.price = {...(min && {$gte: +min}), ...(max && {$lte: +max})};
     if (availability === 'in') q.stock = {$gt: 0};
     if (availability === 'out') q.stock = 0;
@@ -76,19 +80,36 @@ export const product = async (req, res) => {
         });
     }
 };
-export const create = async (req, res) => {
-    const data = {...req.body, sellerId: req.user.sub};
-    for (const key of ['description', 'specifications', 'specs', 'images']) if (typeof data[key] === 'string') {
+// Only these fields can be set by a request. Ratings, sales counts and ownership are managed by the server.
+function productFields(body = {}, role) {
+    const data = {};
+    const parse = value => {
+        if (typeof value !== 'string') return value;
         try {
-            data[key] = JSON.parse(data[key]);
+            return JSON.parse(value);
         } catch {
+            return value;
         }
-    }
-    if (Array.isArray(data.description)) data.description = data.description.join('\n\n');
-    if (data.specs && !data.specifications) data.specifications = data.specs;
-    if (data.specifications && !data.specs) data.specs = data.specifications;
-    if (data.specs && !data.specifications) data.specifications = data.specs;
-    if (data.specifications && !data.specs) data.specs = data.specifications;
+    };
+    for (const key of ['name', 'category', 'status', 'image']) if (typeof body[key] === 'string') data[key] = body[key];
+    for (const key of ['price', 'stock', 'lowStockLevel']) if (body[key] !== undefined) data[key] = Number(body[key]);
+
+    const description = parse(body.description);
+    if (Array.isArray(description)) data.description = description.join('\n\n');
+    else if (typeof body.description === 'string') data.description = body.description;
+
+    const images = parse(body.images);
+    if (Array.isArray(images)) data.images = images.map(String);
+
+    const specs = parse(body.specifications ?? body.specs);
+    if (Array.isArray(specs)) data.specs = data.specifications = specs.map(s => ({label: String(s?.label ?? ''), value: String(s?.value ?? '')}));
+
+    if (role === 'Administrator') for (const key of ['featured', 'popular']) if (body[key] !== undefined) data[key] = String(body[key]) === 'true';
+    return data;
+}
+
+export const create = async (req, res) => {
+    const data = {...productFields(req.body, req.user.role), sellerId: req.user.sub};
 
     if (req.files?.length) {
         const uploaded = await Promise.all(req.files.map(file => uploadToCloudinary(file.buffer, 'lumina/products')));
@@ -97,22 +118,11 @@ export const create = async (req, res) => {
         data.imagePublicId = uploaded[0].public_id;
         data.imagePublicIds = uploaded.map(file => file.public_id);
     }
-    if (data.price !== undefined) data.price = Number(data.price);
-    if (data.stock !== undefined) data.stock = Number(data.stock);
     res.status(201).json(await Product.create(data));
 };
 export const update = async (req, res) => {
     const filter = {_id: req.params.id, ...(req.user.role === 'Seller' ? {sellerId: req.user.sub} : {})};
-    const data = {...req.body};
-    for (const key of ['description', 'specifications', 'specs', 'images']) if (typeof data[key] === 'string') {
-        try {
-            data[key] = JSON.parse(data[key]);
-        } catch {
-        }
-    }
-    if (Array.isArray(data.description)) data.description = data.description.join('\n\n');
-    if (data.specs && !data.specifications) data.specifications = data.specs;
-    if (data.specifications && !data.specs) data.specs = data.specifications;
+    const data = productFields(req.body, req.user.role);
 
     if (req.files?.length) {
         const old = await Product.findOne(filter);
@@ -124,9 +134,7 @@ export const update = async (req, res) => {
         const oldIds = old?.imagePublicIds?.length ? old.imagePublicIds : (old?.imagePublicId ? [old.imagePublicId] : []);
         await Promise.all(oldIds.map(id => cloudinary.uploader.destroy(id).catch(console.error)));
     }
-    if (data.price !== undefined) data.price = Number(data.price);
-    if (data.stock !== undefined) data.stock = Number(data.stock);
-    const updated = await Product.findOneAndUpdate(filter, data, {new: true});
+    const updated = await Product.findOneAndUpdate(filter, {$set: data}, {new: true, runValidators: true});
     if (!updated) return res.status(404).json({message: 'Product not found or not owned by this seller'});
     res.json(updated);
 };

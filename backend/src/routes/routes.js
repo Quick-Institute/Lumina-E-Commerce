@@ -7,8 +7,11 @@ import * as o from "../controllers/orders.js";
 import * as admin from "../controllers/admin.js";
 import {uploadAvatar} from "../middleware/upload.js";
 import {uploadProduct} from "../middleware/uploadProduct.js";
+import {accountLimiter, apiLimiter, loginLimiter} from "../middleware/rateLimit.js";
 
 const r = Router();
+
+r.use(apiLimiter);
 
 r.get('/health', (req, res) =>
     res.json({
@@ -16,15 +19,15 @@ r.get('/health', (req, res) =>
         service: 'lumina-backend'
     }));
 
-r.post('/auth/register', a.register);
-r.post('/auth/register-seller', a.registerSeller);
-r.post('/auth/login', a.login);
+r.post('/auth/register', accountLimiter, a.register);
+r.post('/auth/register-seller', accountLimiter, a.registerSeller);
+r.post('/auth/login', loginLimiter, a.login);
 r.get('/auth/verify-email', a.verify);
-r.post('/auth/forgot-password', a.forgot);
-r.post('/auth/reset-password', a.reset);
+r.post('/auth/forgot-password', accountLimiter, a.forgot);
+r.post('/auth/reset-password', accountLimiter, a.reset);
 
 r.get('/auth/me', auth, me.me);
-r.post('/auth/resend-verification', auth, a.resendVerification);
+r.post('/auth/resend-verification', accountLimiter, auth, a.resendVerification);
 
 r.patch(
     "/account/profile",
@@ -43,7 +46,7 @@ r.get('/account/addresses', auth, me.addresses);
 r.post('/account/addresses', auth, me.addAddress);
 r.patch('/account/addresses/:addressId', auth, me.updateAddress);
 r.delete('/account/addresses/:addressId', auth, me.removeAddress);
-r.post('/account/change-password', auth, me.changePassword);
+r.post('/account/change-password', accountLimiter, auth, me.changePassword);
 
 r.get('/categories', c.categories);
 r.get('/public/sellers/:id', c.publicSeller);

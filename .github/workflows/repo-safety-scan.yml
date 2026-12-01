@@ -3,7 +3,6 @@ name: Repo safety scan
 on:
   pull_request:
   push:
-    branches: [ main, master ]
 
 permissions:
   contents: read
@@ -15,21 +14,25 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Block auto-run VS Code tasks
+      - name: Block unexpected init, batch and editor files
         run: |
-          if [ -d .vscode ] && grep -rIn 'folderOpen' .vscode; then
-            echo "::error::.vscode contains an auto-run (folderOpen) task"
+          if git ls-files | grep -iE '(^|/)init$|\.bat$|(^|/)\.vscode/'; then
+            echo '::error::Unexpected init, batch or .vscode file'
             exit 1
           fi
 
-      - name: Block scripts that run non-code files with node
+      - name: Block suspicious ignore entries
         run: |
-          pattern='node[[:space:]]+[^[:space:]"]*\.(ttf|otf|woff2?|png|jpe?g|gif|svg|ico)'
-          targets=""
-          [ -d .vscode ] && targets=".vscode"
-          [ -f package.json ] && targets="$targets package.json"
-          if [ -n "$targets" ] && grep -rInE "$pattern" $targets; then
-            echo "::error::A script runs a non-code file with node"
+          if git grep -nE '^/?(config|temp_auto_push)\.bat' -- '*.gitignore'; then
+            echo '::error::.gitignore hides a batch file used by known malware'
+            exit 1
+          fi
+
+      - name: Block package scripts that run hidden payloads
+        run: |
+          pattern='node[[:space:]]+([^[:space:]"&]*/)?(init([^[:alnum:]_.-]|$)|[^[:space:]"&]+\.(ttf|otf|woff2?|png|jpe?g|gif|svg|ico))'
+          if git grep -nE "$pattern" -- '*package.json'; then
+            echo '::error::A package script runs an unexpected file with node'
             exit 1
           fi
 
@@ -42,41 +45,28 @@ jobs:
               00010000|74727565|4f54544f|74746366|774f4646|774f4632) ;;
               *) echo "::error file=$f::not a real font file (magic bytes: $magic)"; bad=1 ;;
             esac
-          done < <(find . -type f \( -iname '*.ttf' -o -iname '*.otf' -o -iname '*.woff' -o -iname '*.woff2' -o -iname '*.ttc' \) -not -path './.git/*' -not -path '*/node_modules/*' -print0)
+          done < <(git ls-files -z -- '*.ttf' '*.otf' '*.woff' '*.woff2' '*.ttc')
           exit $bad
 
-      - name: Flag obfuscated or hidden code in config files
+      - name: Flag obfuscated or hidden code
         run: |
           bad=0
           while IFS= read -r -d '' f; do
-            if awk 'length($0) > 1000 { found=1 } END { exit !found }' "$f"; then
-              echo "::error file=$f::line longer than 1000 characters"
+            case "$f" in
+              *.config.*|*.eslintrc.js) limit=1000 ;;
+              *) limit=1500 ;;
+            esac
+            if awk -v limit="$limit" 'length($0) > limit { found=1 } END { exit !found }' "$f"; then
+              echo "::error file=$f::line longer than $limit characters"
+              bad=1
+            fi
+            if grep -qE '[^[:space:]][[:space:]]{200,}[^[:space:]]' "$f"; then
+              echo "::error file=$f::code pushed off screen by a long run of spaces"
               bad=1
             fi
             if grep -qE '_0x[0-9a-f]{4,}' "$f"; then
               echo "::error file=$f::obfuscator-style identifiers found"
               bad=1
             fi
-          done < <(find . -type f \( -name '*.config.js' -o -name '*.config.cjs' -o -name '*.config.mjs' -o -name '*.config.ts' -o -name '.eslintrc.js' \) -not -path './.git/*' -not -path '*/node_modules/*' -print0)
+          done < <(git ls-files -z -- '*.js' '*.jsx' '*.cjs' '*.mjs' '*.ts' '*.tsx')
           exit $bad
-
-      - name: Block unexpected init scripts and hidden source payloads
-        run: |
-          for f in init client/init server/init; do
-            if [ -e "$f" ]; then
-              echo "::error file=$f::Unexpected init script; review before adding"
-              exit 1
-            fi
-          done
-          if grep -nE 'node[[:space:]]+([^[:space:]"&]+/)?init([[:space:]"&]|$)' package.json client/package.json server/package.json; then
-            echo '::error::Package scripts must not execute unexpected init files'
-            exit 1
-          fi
-          bad=0
-          while IFS= read -r -d '' f; do
-            if awk 'length($0) > 5000 { found=1 } END { exit !found }' "$f"; then
-              echo "::error file=$f::Source line longer than 5000 characters; review for hidden code"
-              bad=1
-            fi
-          done < <(find api client/src server/src -type f \( -name '*.js' -o -name '*.ts' -o -name '*.tsx' \) -print0)
-          exit "$bad"

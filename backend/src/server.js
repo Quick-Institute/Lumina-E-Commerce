@@ -6,8 +6,12 @@ import routes from './routes/routes.js';
 
 const app = express();
 
+// Set TRUST_PROXY=1 when the API runs behind one reverse proxy, so rate limits use the visitor's address
+if (process.env.TRUST_PROXY) app.set('trust proxy', Number(process.env.TRUST_PROXY));
+
+// Only the frontend named in CLIENT_URL may call the API from a browser
 app.use(cors({
-    origin: true,
+    origin: (process.env.CLIENT_URL || 'http://localhost:3000').replace(/\/+$/, ''),
     credentials: true
 }));
 
@@ -18,7 +22,9 @@ app.use('/api', routes);
 app.use((e, req, res, next) => {
     console.error(e);
 
-    res.status(e.status || 500).json({
+    const invalidInput = ['ValidationError', 'CastError'].includes(e.name);
+
+    res.status(e.status || (invalidInput ? 400 : 500)).json({
         message: e.message || 'Server error'
     });
 });
